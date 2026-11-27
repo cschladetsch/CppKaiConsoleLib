@@ -16,7 +16,11 @@ Builds the `ConsoleLib` library.
 
 - `Process` reports a translation failure (lexer, parser or type error, in
   any language) on stderr as `Error: <message>`, and returns an exception
-  thrown while running as `Exception: <message>`.
+  thrown while running as `Error: <line>:<column>: <message>` with the
+  source line and a caret, using `Executor::GetErrorSite()`. Without a known
+  position it returns `Error: <message>`.
+- `ExecuteFile` keeps comment and blank lines as empty lines, so positions
+  count every line of the file.
 - Rho input is parsed as statements, so every line of a multi-line input
   runs; Pi and added languages get their own structure.
 - `ExecuteFile` sends a failed chunk's message to stderr and returns `false`

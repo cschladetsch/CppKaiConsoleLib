@@ -1232,7 +1232,18 @@ String Console::Process(const String &text) {
         return result.ToString();
     }
 
-    // Not a shell command, process as language code
+    // Not a shell command, process as language code.
+    // A runtime error is reported at the line and column of the instruction
+    // that threw, when the Executor knows it.
+    if (executor_.Exists()) executor_->ClearErrorSite();
+    const auto runtimeError = [this](const std::string &message) {
+        std::string text = message;
+        if (executor_.Exists()) {
+            const auto &site = executor_->GetErrorSite();
+            if (site.source) text = FormatAtSource(*site.source, site.where, message);
+        }
+        return "Error: " + text + "\n";
+    };
     KAI_TRY {
         // First expand any backtick shell commands
         String expandedText = ExpandShellCommands(text);
@@ -1261,11 +1272,9 @@ String Console::Process(const String &text) {
 
         return "";
     }
-    KAI_CATCH(exception::Base, E) {
-        result << "Exception: " << E.ToString() << "\n";
-    }
-    KAI_CATCH(std::exception, E) { result << "StdException: " << E.what() << "\n"; }
-    KAI_CATCH_ALL() { result << "UnknownException: " << "\n"; }
+    KAI_CATCH(exception::Base, E) { result << runtimeError(E.Message()).c_str(); }
+    KAI_CATCH(std::exception, E) { result << runtimeError(E.what()).c_str(); }
+    KAI_CATCH_ALL() { result << runtimeError("unknown exception").c_str(); }
     inputFailed_ = true;
     return result.ToString();
 }
@@ -1799,8 +1808,10 @@ bool Console::ExecuteFile(const char *fileName) {
     while (std::getline(file, line)) {
         lineNum++;
 
-        // Skip empty lines and comments
+        // Empty lines and comments stay as empty lines, so line numbers in
+        // error messages match the file.
         if (line.empty() || (line.size() > 0 && line[0] == '#')) {
+            accumulated += "\n";
             continue;
         }
 
@@ -1814,6 +1825,10 @@ bool Console::ExecuteFile(const char *fileName) {
 
             // Execute the shell command
             run(line);
+
+            // Code after it is a new chunk; pad it so its lines keep their
+            // numbers from the file.
+            accumulated.assign(lineNum, '\n');
         } else {
             // Accumulate language code
             accumulated += line + "\n";
