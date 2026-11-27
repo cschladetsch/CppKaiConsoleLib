@@ -28,6 +28,13 @@ Builds the `ConsoleLib` library.
 - `Run` returns at end of input, as `exit` does, with what was read so far
   still run; it stops waiting for the rest of an unclosed `{` then too.
 
+## Input
+
+`Run` reads a line at a time from stdin, or from the stream given to
+`SetInput(std::istream *)`. On Linux it reads the terminal in raw mode, for
+colour as you type, only when stdin is a terminal and no stream is set, so
+piped input works there too.
+
 ## Dependencies
 
 - [CppKaiLanguage](https://github.com/cschladetsch/CppKaiLanguage): PiLang, RhoLang

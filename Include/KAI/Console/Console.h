@@ -1,5 +1,6 @@
 #pragma once
 
+#include <iosfwd>
 #include <KAI/Console/ConsoleColor.h>
 #include <KAI/Core/Tree.h>
 #include <KAI/Executor/Compiler.h>
@@ -157,6 +158,11 @@ class Console : public Reflected {
     void ControlC();
     void ClearScreen() const;
     String ReadLineWithDynamicColor();
+
+    /// Reads REPL input from `in` instead of the terminal, one line at a
+    /// time; end of `in` ends Run() as `exit` does. nullptr goes back to
+    /// stdin. Used by tests, and by anything driving the REPL from a stream.
+    void SetInput(std::istream *in) { input_ = in; }
     void ExecuteShellCommandWithColor(const std::string &command);
     static void Register(Registry &);
 
@@ -228,6 +234,7 @@ class Console : public Reflected {
 
    private:
     bool end_ = false;
+    std::istream *input_ = nullptr;
     int endCode_ = 0;
 
     struct AddedTranslator {

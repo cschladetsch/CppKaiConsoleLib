@@ -230,93 +230,98 @@ void Console::ClearScreen() const {
 
 String Console::ReadLineWithDynamicColor() {
 #ifdef __linux__
-    // Save current terminal settings
-    struct termios old_settings, new_settings;
-    tcgetattr(STDIN_FILENO, &old_settings);
-    new_settings = old_settings;
+    // Raw mode, for colour as you type, only on a real terminal. Piped
+    // input and SetInput streams are read a line at a time below.
+    if (input_ == nullptr && isatty(STDIN_FILENO)) {
+        // Save current terminal settings
+        struct termios old_settings, new_settings;
+        tcgetattr(STDIN_FILENO, &old_settings);
+        new_settings = old_settings;
 
-    // Set terminal to raw mode
-    new_settings.c_lflag &= ~(ICANON | ECHO);
-    tcsetattr(STDIN_FILENO, TCSANOW, &new_settings);
+        // Set terminal to raw mode
+        new_settings.c_lflag &= ~(ICANON | ECHO);
+        tcsetattr(STDIN_FILENO, TCSANOW, &new_settings);
 
-    string line;
-    bool isShellCommand = false;
-    char ch;
+        string line;
+        bool isShellCommand = false;
+        char ch;
 
-    while (true) {
-        const ssize_t readCount = read(STDIN_FILENO, &ch, 1);
-        if (readCount == 0) {
-            // EOF on stdin (e.g., piped input). Exit cleanly.
-            tcsetattr(STDIN_FILENO, TCSANOW, &old_settings);
-            cout << rang::fg::reset;
-            end_ = true;
-            return String(line);
-        }
-        if (readCount == 1) {
-            if (ch == '\n' || ch == '\r') {
-                cout << endl;
-                break;
-            } else if (ch == 127 || ch == 8) {  // Backspace
-                if (!line.empty()) {
-                    line.pop_back();
-                    cout << "\b \b" << flush;
-
-                    // Check if we need to update color after backspace
-                    if (line.empty()) {
-                        isShellCommand = false;
-                        // Move cursor back to start of line and rewrite
-                        cout << "\r";
-                        WritePrompt(cout);
-                        cout << rang::fg::gray;
-                    } else if (line.size() == 1 && line[0] != '$' &&
-                               isShellCommand) {
-                        isShellCommand = false;
-                        // Rewrite entire line with normal color
-                        cout << "\r";
-                        WritePrompt(cout);
-                        cout << rang::fg::gray << line << flush;
-                    }
-                }
-            } else if (ch == 3) {  // Ctrl-C
-                // Restore terminal settings
+        while (true) {
+            const ssize_t readCount = read(STDIN_FILENO, &ch, 1);
+            if (readCount == 0) {
+                // EOF on stdin (e.g., piped input). Exit cleanly.
                 tcsetattr(STDIN_FILENO, TCSANOW, &old_settings);
-                cout << rang::fg::reset << endl;
-                throw std::runtime_error("Interrupted");
-            } else if (ch == 12) {  // Ctrl-L
-                ClearScreen();
-                WritePrompt(cout);
-                if (isShellCommand) {
-                    cout << rang::fg::green;
-                } else {
-                    cout << rang::fg::gray;
-                }
-                cout << line << flush;
-            } else if (isprint(ch)) {
-                line += ch;
+                cout << rang::fg::reset;
+                end_ = true;
+                return String(line);
+            }
+            if (readCount == 1) {
+                if (ch == '\n' || ch == '\r') {
+                    cout << endl;
+                    break;
+                } else if (ch == 127 || ch == 8) {  // Backspace
+                    if (!line.empty()) {
+                        line.pop_back();
+                        cout << "\b \b" << flush;
 
-                // Check if this is the first character and it's '$'
-                if (line.size() == 1 && ch == '$') {
-                    isShellCommand = true;
-                    cout << rang::fg::green << ch << flush;
-                } else if (isShellCommand) {
-                    cout << ch << flush;
-                } else {
-                    cout << ch << flush;
+                        // Check if we need to update color after backspace
+                        if (line.empty()) {
+                            isShellCommand = false;
+                            // Move cursor back to start of line and rewrite
+                            cout << "\r";
+                            WritePrompt(cout);
+                            cout << rang::fg::gray;
+                        } else if (line.size() == 1 && line[0] != '$' &&
+                                   isShellCommand) {
+                            isShellCommand = false;
+                            // Rewrite entire line with normal color
+                            cout << "\r";
+                            WritePrompt(cout);
+                            cout << rang::fg::gray << line << flush;
+                        }
+                    }
+                } else if (ch == 3) {  // Ctrl-C
+                    // Restore terminal settings
+                    tcsetattr(STDIN_FILENO, TCSANOW, &old_settings);
+                    cout << rang::fg::reset << endl;
+                    throw std::runtime_error("Interrupted");
+                } else if (ch == 12) {  // Ctrl-L
+                    ClearScreen();
+                    WritePrompt(cout);
+                    if (isShellCommand) {
+                        cout << rang::fg::green;
+                    } else {
+                        cout << rang::fg::gray;
+                    }
+                    cout << line << flush;
+                } else if (isprint(ch)) {
+                    line += ch;
+
+                    // Check if this is the first character and it's '$'
+                    if (line.size() == 1 && ch == '$') {
+                        isShellCommand = true;
+                        cout << rang::fg::green << ch << flush;
+                    } else if (isShellCommand) {
+                        cout << ch << flush;
+                    } else {
+                        cout << ch << flush;
+                    }
                 }
             }
         }
+
+        // Restore terminal settings
+        tcsetattr(STDIN_FILENO, TCSANOW, &old_settings);
+        cout << rang::fg::reset;
+
+        return String(line);
     }
-
-    // Restore terminal settings
-    tcsetattr(STDIN_FILENO, TCSANOW, &old_settings);
-    cout << rang::fg::reset;
-
-    return String(line);
-#else
-    // Fallback to regular getline on non-Linux systems
+#endif
+    // A line at a time: other platforms, piped input, and SetInput streams.
+    std::istream &in = input_ != nullptr ? *input_ : cin;
     string line;
     cout << rang::fg::gray;
-    if (!getline(cin, line)) {
+    if (!getline(in, line)) {
         // End of input (closed or piped stdin, Ctrl-Z/Ctrl-D): leave the REPL
         // as `exit` would. A last line without a newline is still returned.
         end_ = true;
@@ -325,7 +330,6 @@ String Console::ReadLineWithDynamicColor() {
     }
     cout << rang::fg::reset;
     return String(line);
-#endif
 }
 
 void Console::ExecuteShellCommandWithColor(const std::string &command) {
