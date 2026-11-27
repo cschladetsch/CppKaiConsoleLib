@@ -1231,20 +1231,10 @@ String Console::Process(const String &text) {
         // First expand any backtick shell commands
         String expandedText = ExpandShellCommands(text);
 
-        // Determine the appropriate structure based on the content
-        Structure structure = Structure::Expression;
-
-        // For Rho, check if this looks like a statement (contains control
-        // structures)
-        if (language_ == Language::Rho) {
-            std::string str = expandedText.StdString();
-            if (str.find("for") != std::string::npos ||
-                str.find("while") != std::string::npos ||
-                str.find("do") != std::string::npos ||
-                str.find("if") != std::string::npos) {
-                structure = Structure::Statement;
-            }
-        }
+        // Rho input is parsed as statements, so every line of a multi-line
+        // input runs. Parsed as an expression, only the first one would.
+        const Structure structure =
+            language_ == Language::Rho ? Structure::Statement : Structure::Expression;
 
         // Translate the text into a continuation
         Pointer<Continuation> cont;
@@ -1253,7 +1243,7 @@ String Console::Process(const String &text) {
         } else if (compiler_.Exists()) {
             cont = compiler_->Translate(expandedText.CStr(), structure);
         }
-        if (translator_ && translator_->failed) translateFailed_ = true;
+        if (translator_ && translator_->failed) inputFailed_ = true;
 
         if (cont.Exists()) {
             // Set the scope
@@ -1270,6 +1260,7 @@ String Console::Process(const String &text) {
     }
     KAI_CATCH(std::exception, E) { result << "StdException: " << E.what() << "\n"; }
     KAI_CATCH_ALL() { result << "UnknownException: " << "\n"; }
+    inputFailed_ = true;
     return result.ToString();
 }
 
@@ -1775,7 +1766,16 @@ bool Console::ExecuteFile(const char *fileName) {
         return false;
     }
 
-    translateFailed_ = false;
+    bool anyFailed = false;
+
+    // Run one chunk. A chunk that fails to translate or throws has its
+    // message sent to stderr and makes the whole file fail.
+    auto run = [&](const std::string &text) {
+        inputFailed_ = false;
+        String result = Process(String(text));
+        if (inputFailed_) anyFailed = true;
+        if (!result.Empty()) (inputFailed_ ? std::cerr : std::cout) << result.CStr();
+    };
 
     // Process the file line by line to support shell commands
     std::string line;
@@ -1794,18 +1794,12 @@ bool Console::ExecuteFile(const char *fileName) {
         if (!line.empty() && line[0] == '$') {
             // If we have accumulated code, execute it first
             if (!accumulated.empty()) {
-                String result = Process(String(accumulated));
-                if (!result.Empty()) {
-                    std::cout << result.CStr();
-                }
+                run(accumulated);
                 accumulated.clear();
             }
 
             // Execute the shell command
-            String result = Process(String(line));
-            if (!result.Empty()) {
-                std::cout << result.CStr();
-            }
+            run(line);
         } else {
             // Accumulate language code
             accumulated += line + "\n";
@@ -1813,16 +1807,11 @@ bool Console::ExecuteFile(const char *fileName) {
     }
 
     // Execute any remaining accumulated code
-    if (!accumulated.empty()) {
-        String result = Process(String(accumulated));
-        if (!result.Empty()) {
-            std::cout << result.CStr();
-        }
-    }
+    if (!accumulated.empty()) run(accumulated);
 
     file.close();
-    // A parse error has already been reported; fail so the caller can exit non-zero.
-    return !translateFailed_;
+    // Errors have already been reported; fail so the caller can exit non-zero.
+    return !anyFailed;
 }
 
 String Console::ProcessSubstitutionModifier(const String &text,
