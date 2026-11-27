@@ -61,42 +61,40 @@ class MultiLangTranslator : public TranslatorCommon {
 
     Pointer<Continuation> Translate(const char *text,
                                     Structure st) override {
+        failed = false;
+        error.clear();
         if (!compiler_.Exists()) return Object();
         switch (static_cast<Language>(compiler_->GetLanguage())) {
-            case Language::Pi: {
-                pi_->trace = compiler_->GetTraceLevel();
-                auto result = pi_->Translate(text, st);
-                if (pi_->failed) {
-                    KAI_TRACE_ERROR() << pi_->error;
-                    return Object();
-                }
-                return result;
-            }
-            case Language::Rho: {
-                rho_->trace = compiler_->GetTraceLevel();
-                auto result = rho_->Translate(text, st);
-                if (rho_->failed) {
-                    KAI_TRACE_ERROR() << rho_->error;
-                    return Object();
-                }
-                return result;
-            }
+            case Language::Pi:
+                return Run(*pi_, text, st);
+            case Language::Rho:
+                return Run(*rho_, text, st);
             default: {
                 const auto lang = static_cast<Language>(compiler_->GetLanguage());
                 auto added = added_ ? added_(lang) : nullptr;
                 if (!added) return Object();
-                added->trace = compiler_->GetTraceLevel();
-                auto result = added->Translate(text, st);
-                if (added->failed) {
-                    // Added languages report their own errors (e.g. type
-                    // errors) for the user, not just the trace log.
-                    std::cerr << added->error;
-                    if (!added->error.empty() && added->error.back() != '\n') std::cerr << '\n';
-                    return Object();
-                }
-                return result;
+                return Run(*added, text, st);
             }
         }
+    }
+
+   private:
+    // Translate with one language's translator. A failure (lex, parse or
+    // type error) is written to stderr for the user, not just the trace log,
+    // and recorded on this translator so the Console can see it.
+    Pointer<Continuation> Run(TranslatorCommon &lang, const char *text, Structure st) {
+        // The translators are reused across inputs, so clear the last failure.
+        lang.failed = false;
+        lang.error.clear();
+        lang.trace = compiler_->GetTraceLevel();
+        auto result = lang.Translate(text, st);
+        if (!lang.failed) return result;
+
+        failed = true;
+        error = lang.error.empty() ? std::string("Translation failed") : lang.error;
+        std::cerr << "Error: " << error;
+        if (error.back() != '\n') std::cerr << '\n';
+        return Object();
     }
 };
 
@@ -1255,6 +1253,7 @@ String Console::Process(const String &text) {
         } else if (compiler_.Exists()) {
             cont = compiler_->Translate(expandedText.CStr(), structure);
         }
+        if (translator_ && translator_->failed) translateFailed_ = true;
 
         if (cont.Exists()) {
             // Set the scope
@@ -1776,6 +1775,8 @@ bool Console::ExecuteFile(const char *fileName) {
         return false;
     }
 
+    translateFailed_ = false;
+
     // Process the file line by line to support shell commands
     std::string line;
     std::string accumulated;
@@ -1820,7 +1821,8 @@ bool Console::ExecuteFile(const char *fileName) {
     }
 
     file.close();
-    return true;
+    // A parse error has already been reported; fail so the caller can exit non-zero.
+    return !translateFailed_;
 }
 
 String Console::ProcessSubstitutionModifier(const String &text,

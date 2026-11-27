@@ -49,6 +49,8 @@ class Console : public Reflected {
     std::shared_ptr<memory::IAllocator> alloc_;
     Language language_;
     std::shared_ptr<TranslatorCommon> translator_;
+    // Set when an input fails to translate; ExecuteFile reports it as failure.
+    bool translateFailed_ = false;
 
     std::vector<std::string> commandHistory_;
     std::string historyFile_;
