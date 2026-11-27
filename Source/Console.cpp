@@ -316,7 +316,13 @@ String Console::ReadLineWithDynamicColor() {
     // Fallback to regular getline on non-Linux systems
     string line;
     cout << rang::fg::gray;
-    getline(cin, line);
+    if (!getline(cin, line)) {
+        // End of input (closed or piped stdin, Ctrl-Z/Ctrl-D): leave the REPL
+        // as `exit` would. A last line without a newline is still returned.
+        end_ = true;
+        cout << rang::fg::reset << endl;
+        return String(line);
+    }
     cout << rang::fg::reset;
     return String(line);
 #endif
@@ -1385,6 +1391,10 @@ int Console::Run() {
     for (;;) {
         KAI_TRY {
             for (;;) {
+                // `exit` and end of input set end_; the branches below that
+                // `continue` would otherwise skip the check at the bottom.
+                if (end_) return endCode_;
+
                 // Always show prompt before input
                 WritePrompt(cout);
 
@@ -1398,12 +1408,16 @@ int Console::Run() {
                     continue;
                 }
 
+                // Input ended with nothing left to run.
+                if (end_ && text.empty()) return endCode_;
+
                 // Store current command for !# support
                 currentCommand = text;
 
                 // Check if we need to accumulate multi-line input
                 String accumulatedInput(text);
-                while (IsStructureIncomplete(accumulatedInput)) {
+                // Stop at end of input: no more lines can complete it.
+                while (!end_ && IsStructureIncomplete(accumulatedInput)) {
                     // Show continuation prompt
                     cout << rang::style::bold;
                     cout << ToString(language_) << " ... ";

@@ -12,6 +12,18 @@ Builds the `ConsoleLib` library.
 | `Include/KAI/Console.h` | convenience include |
 | `Source/Console.cpp` | implementation |
 
+## Errors
+
+- `Process` reports a translation failure (lexer, parser or type error, in
+  any language) on stderr as `Error: <message>`, and returns an exception
+  thrown while running as `Exception: <message>`.
+- Rho input is parsed as statements, so every line of a multi-line input
+  runs; Pi and added languages get their own structure.
+- `ExecuteFile` sends a failed chunk's message to stderr and returns `false`
+  if any chunk failed, so a caller can exit non-zero.
+- `Run` returns at end of input, as `exit` does, with what was read so far
+  still run; it stops waiting for the rest of an unclosed `{` then too.
+
 ## Dependencies
 
 - [CppKaiLanguage](https://github.com/cschladetsch/CppKaiLanguage): PiLang, RhoLang
